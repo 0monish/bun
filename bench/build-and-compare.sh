@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+export DEBIAN_FRONTEND=noninteractive
+base=a69416d68b154a4e9fbc95a8273cec6eb9ae7af5
+candidate=4f0fdc6722f8b19cea19dc592702980afa6275d5
+expected_tree=3431188d4b251075d88dc6f2f82b9550cd4ef812
+bench=$(cd "$(dirname "$0")" && pwd -P)
+test "$(uname -m)" = aarch64
+mem_kib=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
+test "$mem_kib" -ge 14000000 || { echo 'ARM64 runner has insufficient RAM'; exit 12; }
+root=$(mktemp -d "$RUNNER_TEMP/bun50918-native.XXXXXXXX")
+cd "$root"
+available() { df -Pk "$root" | awk 'NR==2{print $4}'; }
+printf 'Preflight: RAM %s KiB, disk %s KiB\n' "$mem_kib" "$(available)"
+test "$(available)" -ge 12000000 || { echo 'Insufficient disk for the native build'; exit 12; }
+
+mkdir -p bin
+curl -fLsS --retry 2 --connect-timeout 20 --max-time 180 \
+  'https://buildkite.com/organizations/bun/pipelines/bun/builds/149883/jobs/01a28459-9c8b-4361-96fe-a17c057ae879/artifacts/01a28461-5a70-4ac7-b03f-75998f28cfa4' \
+  -o baseline.zip
+test "$(wc -c < baseline.zip | tr -d ' ')" = 76160640
+printf '%s  baseline.zip\n' '3eacf81dfee1114744fd002b04500cdc2ad643040ccbe94eace317a47a91f770' | sha256sum -c -
+python3 - <<'PY'
+from zipfile import ZipFile
+from shutil import copyfileobj
+with ZipFile("baseline.zip") as archive:
+    entries = [entry.filename for entry in archive.infolist()
+               if not entry.is_dir() and entry.filename.split("/")[-1] == "bun"]
+    assert entries == ["bun-linux-aarch64/bun"]
+    with archive.open("bun-linux-aarch64/bun") as src, open("bin/bun", "wb") as dst:
+        copyfileobj(src, dst)
+PY
+chmod 755 bin/bun
+printf '%s  bin/bun\n' '5ca9732ad3d5d2ac39a751a39d058e048c6a2fa87d54c21bcd73d9ebfaa0bc08' | sha256sum -c -
+test "$(bin/bun -e 'console.log(Bun.revision)')" = "$base"
+rm -- baseline.zip
+
+git init -q source
+git -C source fetch --depth=2 --no-tags https://github.com/0monish/bun.git "$candidate"
+git -C source checkout --quiet --detach FETCH_HEAD
+test "$(git -C source rev-parse HEAD)" = "$candidate"
+test "$(git -C source rev-parse HEAD^{tree})" = "$expected_tree"
+test "$(git -C source rev-parse HEAD^2)" = "$base"
+
+curl -fLsS --retry 2 --connect-timeout 15 --max-time 120 \
+  https://apt.llvm.org/llvm-snapshot.gpg.key -o llvm.gpg.asc
+gpg --batch --show-keys --with-colons llvm.gpg.asc |
+    awk -F: '$1=="fpr"{print $10;exit}' | grep -Fx '6084F3CF814B57C1CF12EFD515CF4D18AF4F7421'
+gpg --batch --dearmor -o llvm.gpg llvm.gpg.asc
+sudo install -m 644 llvm.gpg /usr/share/keyrings/bun50918-llvm.gpg
+printf 'deb [signed-by=/usr/share/keyrings/bun50918-llvm.gpg] https://apt.llvm.org/noble/ llvm-toolchain-noble-23 main\n' |
+    sudo tee /etc/apt/sources.list.d/bun50918-llvm.list >/dev/null
+sudo apt-get update -qq
+sudo apt-get install -y -qq --no-install-recommends \
+  clang-23 lld-23 llvm-23-dev libclang-23-dev build-essential ninja-build \
+  cmake golang libtool pkg-config libicu-dev zstd unzip
+sudo apt-get clean
+/usr/lib/llvm-23/bin/clang --version | sed -n '1p'
+export RUSTUP_TOOLCHAIN=nightly-2026-11-14
+rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rust-src --target aarch64-unknown-linux-gnu
+rustc --version
+export PATH="$root/bin:/usr/lib/llvm-23/bin:$PATH"
+export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1
+printf 'Build disk preflight: %s KiB\n' "$(available)"
+test "$(available)" -ge 10485760 || { echo 'Insufficient disk after installing pinned tools'; exit 12; }
+cd source
+bun scripts/build.ts --profile=release -j1
+binary="$PWD/build/release/bun"
+test -x "$binary"
+test "$("$binary" -e 'console.log(Bun.revision)')" = "$candidate"
+printf 'EXACT_ARM64_BINARY_VERIFIED=%s\n' "$candidate"
+BUN50918_REPORTER_HEADERS=1 BUN50918_BASE_REV="$base" BUN50918_CANDIDATE_REV="$candidate" \
+  bash "$bench/verify-linux.sh" --compare "$root/bin/bun" "$binary"
+mkdir "$root/functional"
+cp test/js/bun/http/serve-deferred-blob-response.test.ts "$root/functional/"
+(cd "$root/functional" && "$binary" test serve-deferred-blob-response.test.ts)
+echo EXACT_ARM64_A_B_VERIFIED

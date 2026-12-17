@@ -1,0 +1,27 @@
+name: Bun 50918 ARM64 comparison
+on:
+  push:
+    branches:
+      - agent/bun50918-arm64-validation-20261217
+permissions: {}
+concurrency:
+  group: bun50918-arm64-one-build
+  cancel-in-progress: false
+jobs:
+  compare:
+    if: github.repository == '0monish/bun' && github.run_attempt == 1
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 65
+    steps:
+      - name: Fetch exact validation files
+        env:
+          WORKFLOW_COMMIT: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          [[ "$WORKFLOW_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          git init -q "$RUNNER_TEMP/bun50918-validation"
+          git -C "$RUNNER_TEMP/bun50918-validation" fetch --depth=1 --no-tags https://github.com/0monish/bun.git "$WORKFLOW_COMMIT"
+          git -C "$RUNNER_TEMP/bun50918-validation" checkout --quiet --detach FETCH_HEAD
+          test "$(git -C "$RUNNER_TEMP/bun50918-validation" rev-parse HEAD)" = "$WORKFLOW_COMMIT"
+      - name: Build exact ARM64 candidate and verify response behavior
+        run: bash "$RUNNER_TEMP/bun50918-validation/bench/build-and-compare.sh"
