@@ -64,10 +64,27 @@ export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1
 printf 'Build disk preflight: %s KiB\n' "$(available)"
 test "$(available)" -ge 10485760 || { echo 'Insufficient disk after installing pinned tools'; exit 12; }
 cd source
-bun scripts/build.ts --profile=release -j1
+printf 'Building verified source HEAD %s\n' "$(git rev-parse HEAD)"
+build=(env -u BUILDKITE_COMMIT -u GITHUB_SHA -u GIT_SHA bun scripts/build.ts --profile=release -j1)
+for mode in keep-alive close; do
+  baseline_summary=$(BUN50918_REPORTER_HEADERS=1 BUN50918_CONNECTION="$mode" \
+    bash "$bench/verify-linux.sh" --measure "$root/bin/bun")
+  printf 'Baseline preflight %s: %s\n' "$mode" "$baseline_summary"
+  printf '%s\n' "$baseline_summary" |
+    grep -Eq 'Server send calls [(]sync 20KB, deferred 20KB, deferred 2KB[)]: 1 ([2-9]|[1-9][0-9]+) 1$' ||
+    { echo "Baseline did not show the expected extra deferred writes ($mode)" >&2; exit 13; }
+done
+"${build[@]}" --configure-only
+grep -Fx "pub const SHA: &str = \"$candidate\";" build/release/codegen/build_options.rs ||
+  { echo 'Build configuration did not embed the verified candidate revision' >&2; exit 13; }
+"${build[@]}"
 binary="$PWD/build/release/bun"
-test -x "$binary"
-test "$("$binary" -e 'console.log(Bun.revision)')" = "$candidate"
+test -x "$binary" || { printf 'Missing release executable: %s\n' "$binary" >&2; exit 13; }
+built_revision=$("$binary" -e 'console.log(Bun.revision)')
+test "$built_revision" = "$candidate" || {
+  printf 'Release revision mismatch: expected %s, got %s\n' "$candidate" "$built_revision" >&2
+  exit 13
+}
 printf 'EXACT_ARM64_BINARY_VERIFIED=%s\n' "$candidate"
 BUN50918_REPORTER_HEADERS=1 BUN50918_BASE_REV="$base" BUN50918_CANDIDATE_REV="$candidate" \
   bash "$bench/verify-linux.sh" --compare "$root/bin/bun" "$binary"
