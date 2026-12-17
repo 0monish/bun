@@ -20,7 +20,12 @@ static ssize_t observed(const char *op, int fd, ssize_t result) {
         char line[100];
         int n = snprintf(line, sizeof(line), "B50918_SEND %u %u %s %zd\n",
                          ntohs(src.sin_port), ntohs(dst.sin_port), op, result);
-        if (n > 0 && (size_t)n < sizeof(line)) (void)write(STDERR_FILENO, line, (size_t)n);
+        if (n <= 0 || (size_t)n >= sizeof(line)) _exit(125);
+        ssize_t written;
+        do {
+            written = write(STDERR_FILENO, line, (size_t)n);
+        } while (written == -1 && errno == EINTR);
+        if (written != (ssize_t)n) _exit(125);
     }
     errno = saved;
     return result;
