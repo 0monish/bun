@@ -64,6 +64,32 @@ export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1
 printf 'Build disk preflight: %s KiB\n' "$(available)"
 test "$(available)" -ge 10485760 || { echo 'Insufficient disk after installing pinned tools'; exit 12; }
 cd source
+base64 -d "$bench/regression.patch.b64" > "$root/regression.patch"
+printf '%s  %s\n' 7c0bc3fab70c9968276b5d5703dc8c992f6906710a4b436e2bc0c18ab1f2bc40 "$root/regression.patch" | sha256sum -c -
+git apply --check "$root/regression.patch"
+git apply "$root/regression.patch"
+git diff --check
+test "$(git diff --name-only)" = "$(printf 'test/js/bun/http/serve-deferred-blob-response.test.ts\ntest/js/bun/http/serve.test.ts')"
+test -r test/js/bun/http/fetch.js.txt
+"$root/bin/bun" -e 'require("node:os").networkInterfaces()' >/dev/null
+target=test/js/bun/http/serve.test.ts
+filter='batches the headers and body of a large deferred HTTP/1 response'
+regression() {
+  NO_COLOR=1 BUN_GARBAGE_COLLECTOR_LEVEL=1 BUN_FEATURE_FLAG_INTERNAL_FOR_TESTING=1 "$1" test "$target" -t "$filter"
+}
+if regression "$root/bin/bun" >"$root/stock-regression.log" 2>&1; then
+  cat "$root/stock-regression.log"
+  echo 'Invalid baseline: stock unexpectedly passed'
+  exit 14
+else
+  code=$?
+fi
+cat "$root/stock-regression.log"
+test "$code" -eq 1
+grep -Eq '^[[:space:]]*1 fail([[:space:]]|$)' "$root/stock-regression.log"
+if grep -q 'Unhandled error between tests' "$root/stock-regression.log"; then echo 'Invalid baseline: test registration error' >&2; exit 14; fi
+grep -F 'expect(firstAttempts).toEqual' "$root/stock-regression.log"
+echo BUN51030_STOCK_RED_FIRST_WRITE
 printf 'Building verified source HEAD %s\n' "$(git rev-parse HEAD)"
 build=(env -u BUILDKITE_COMMIT -u GITHUB_SHA -u GIT_SHA bun scripts/build.ts --profile=release -j1)
 for mode in keep-alive close; do
@@ -88,7 +114,13 @@ test "$built_revision" = "$candidate" || {
 printf 'EXACT_ARM64_BINARY_VERIFIED=%s\n' "$candidate"
 BUN50918_REPORTER_HEADERS=1 BUN50918_BASE_REV="$base" BUN50918_CANDIDATE_REV="$candidate" \
   bash "$bench/verify-linux.sh" --compare "$root/bin/bun" "$binary"
-mkdir "$root/functional"
-cp test/js/bun/http/serve-deferred-blob-response.test.ts "$root/functional/"
-(cd "$root/functional" && "$binary" test serve-deferred-blob-response.test.ts)
+if ! regression "$binary" >"$root/patched-regression.log" 2>&1; then
+  cat "$root/patched-regression.log"
+  exit 15
+fi
+cat "$root/patched-regression.log"
+grep -Eq '^[[:space:]]*1 pass([[:space:]]|$)' "$root/patched-regression.log"
+grep -Eq '^[[:space:]]*0 fail([[:space:]]|$)' "$root/patched-regression.log"
+grep -F "$filter" "$root/patched-regression.log"
+echo BUN51030_PATCHED_GREEN_FIRST_WRITE
 echo EXACT_ARM64_A_B_VERIFIED
