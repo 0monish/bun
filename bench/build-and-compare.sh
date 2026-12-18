@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
-base=a69416d68b154a4e9fbc95a8273cec6eb9ae7af5
-candidate=4f0fdc6722f8b19cea19dc592702980afa6275d5
-expected_tree=3431188d4b251075d88dc6f2f82b9550cd4ef812
+base=070c4d55cf5110d9bf9536a9821659d19af6e1a0
+candidate=a52b7c3915efb639c32cbd0ae3fe9f86e23684d2
+expected_tree=b658dc1fd5ced7b4075883caa19a95eca9ac266e
 bench=$(cd "$(dirname "$0")" && pwd -P)
 test "$(uname -m)" = aarch64
 mem_kib=$(awk '/^MemTotal:/{print $2}' /proc/meminfo)
@@ -16,10 +16,10 @@ test "$(available)" -ge 12000000 || { echo 'Insufficient disk for the native bui
 
 mkdir -p bin
 curl -fLsS --retry 2 --connect-timeout 20 --max-time 180 \
-  'https://buildkite.com/organizations/bun/pipelines/bun/builds/149883/jobs/01a28459-9c8b-4361-96fe-a17c057ae879/artifacts/01a28461-5a70-4ac7-b03f-75998f28cfa4' \
+  'https://buildkite.com/organizations/bun/pipelines/bun/builds/150147/jobs/01a28704-a0ab-4db9-8580-193d9c18d2c5/artifacts/01a2870d-732b-4316-b164-412e139f2862' \
   -o baseline.zip
-test "$(wc -c < baseline.zip | tr -d ' ')" = 76160640
-printf '%s  baseline.zip\n' '3eacf81dfee1114744fd002b04500cdc2ad643040ccbe94eace317a47a91f770' | sha256sum -c -
+test "$(wc -c < baseline.zip | tr -d ' ')" = 76314065
+printf '%s  baseline.zip\n' 'aac0af27562dd3910d074738e4fee10658b500de5c54e419c51274ade8678cb0' | sha256sum -c -
 python3 - <<'PY'
 from zipfile import ZipFile
 from shutil import copyfileobj
@@ -31,7 +31,7 @@ with ZipFile("baseline.zip") as archive:
         copyfileobj(src, dst)
 PY
 chmod 755 bin/bun
-printf '%s  bin/bun\n' '5ca9732ad3d5d2ac39a751a39d058e048c6a2fa87d54c21bcd73d9ebfaa0bc08' | sha256sum -c -
+printf '%s  bin/bun\n' 'a48c0e0d565b0969bcb897507ce422cc1556f4d94e6b0ac1a87f78465431eb83' | sha256sum -c -
 test "$(bin/bun -e 'console.log(Bun.revision)')" = "$base"
 rm -- baseline.zip
 
@@ -40,6 +40,7 @@ git -C source fetch --depth=2 --no-tags https://github.com/0monish/bun.git "$can
 git -C source checkout --quiet --detach FETCH_HEAD
 test "$(git -C source rev-parse HEAD)" = "$candidate"
 test "$(git -C source rev-parse HEAD^{tree})" = "$expected_tree"
+test "$(git -C source rev-parse HEAD^1)" = 4f0fdc6722f8b19cea19dc592702980afa6275d5
 test "$(git -C source rev-parse HEAD^2)" = "$base"
 
 curl -fLsS --retry 2 --connect-timeout 15 --max-time 120 \
@@ -65,11 +66,13 @@ printf 'Build disk preflight: %s KiB\n' "$(available)"
 test "$(available)" -ge 10485760 || { echo 'Insufficient disk after installing pinned tools'; exit 12; }
 cd source
 base64 -d "$bench/regression.patch.b64" > "$root/regression.patch"
-printf '%s  %s\n' 7c0bc3fab70c9968276b5d5703dc8c992f6906710a4b436e2bc0c18ab1f2bc40 "$root/regression.patch" | sha256sum -c -
-git apply --check "$root/regression.patch"
+printf '%s  %s\n' 37ef4eb9bac566fcb570f556e7298c055d80a964047a3329120665e0a6d20699 "$root/regression.patch" | sha256sum -c -
+git apply --check --whitespace=error-all "$root/regression.patch"
 git apply "$root/regression.patch"
 git diff --check
-test "$(git diff --name-only)" = "$(printf 'test/js/bun/http/serve-deferred-blob-response.test.ts\ntest/js/bun/http/serve.test.ts')"
+test "$(git diff --name-only)" = test/js/bun/http/serve.test.ts
+test "$(git hash-object test/js/bun/http/serve.test.ts)" = 2d96726f8e6bf4e471f3d2a52e7dc9e422037d94
+test "$(git hash-object test/js/bun/http/serve-deferred-blob-response.test.ts)" = 641d9155db3b4ba6582100b507404a652262f415
 test -r test/js/bun/http/fetch.js.txt
 "$root/bin/bun" -e 'require("node:os").networkInterfaces()' >/dev/null
 target=test/js/bun/http/serve.test.ts
@@ -123,4 +126,16 @@ grep -Eq '^[[:space:]]*1 pass([[:space:]]|$)' "$root/patched-regression.log"
 grep -Eq '^[[:space:]]*0 fail([[:space:]]|$)' "$root/patched-regression.log"
 grep -F "$filter" "$root/patched-regression.log"
 echo BUN51030_PATCHED_GREEN_FIRST_WRITE
+functional=test/js/bun/http/serve-deferred-blob-response.test.ts
+mkdir "$root/functional"
+cp "$functional" "$root/functional/"
+if ! (cd "$root/functional" && NO_COLOR=1 "$binary" test serve-deferred-blob-response.test.ts) >"$root/patched-functional.log" 2>&1; then
+  cat "$root/patched-functional.log"
+  exit 16
+fi
+cat "$root/patched-functional.log"
+grep -Eq '^[[:space:]]*1 pass([[:space:]]|$)' "$root/patched-functional.log"
+grep -Eq '^[[:space:]]*0 fail([[:space:]]|$)' "$root/patched-functional.log"
+grep -Eq '^[[:space:]]*12 expect\(\) calls([[:space:]]|$)' "$root/patched-functional.log"
+echo BUN51030_PATCHED_GREEN_ORIGINAL
 echo EXACT_ARM64_A_B_VERIFIED
