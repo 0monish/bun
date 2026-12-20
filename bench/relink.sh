@@ -66,6 +66,7 @@ git -C source fetch -q --depth=1 --no-tags https://github.com/oven-sh/bun.git "$
 git -C source checkout -q --detach FETCH_HEAD
 test "$(git -C source rev-parse HEAD)" = "$rev"
 cd source
+build_dir="$PWD/.bun51437-build"
 python3 - <<'PY'
 from pathlib import Path
 def sub(path,old,new):
@@ -84,11 +85,11 @@ PY
 git diff --check
 git diff >"$root/native-lld.patch"
 fetch 'https://buildkite.com/organizations/bun/pipelines/bun/builds/134067/jobs/01a17fc6-770d-437a-af10-e21220a7300e/artifacts/01a17fce-0222-44a9-a58f-243e0dfc161e' 736b5eafee6b24f512dfc032a3b7d983bc8f73da358b23442084adccd8450a79 "$root/profile.zip"
-python3 - "$root" <<'PY'
+python3 - "$root" "$build_dir" <<'PY'
 from pathlib import Path
 from zipfile import ZipFile
 import hashlib,sys
-root=Path(sys.argv[1]); dest=root/"build"; dest.mkdir()
+root=Path(sys.argv[1]); dest=Path(sys.argv[2]); dest.mkdir()
 with ZipFile(root/"profile.zip") as z:
     [entry]=[n for n in z.namelist() if n.rsplit("/",1)[-1]=="linker.order"]
     data=z.read(entry)
@@ -98,11 +99,14 @@ PY
 rm "$root/profile.zip"
 test "$(free_kib)" -ge 11000000 || { echo 'Less than 11 GB free after toolchain'; exit 12; }
 build=(node scripts/build.ts --profile=ci-build --buildkite=off --os=darwin --arch=aarch64
-  --osx-deployment-target=13.0 --aot=on "--trimmable=$trim" "--build-dir=$root/build" -j1)
+  --osx-deployment-target=13.0 --aot=on "--trimmable=$trim" "--build-dir=$build_dir" -j1)
 unset GITHUB_SHA BUILDKITE_COMMIT GIT_SHA
 "${build[@]}" --configure-only
-grep -F 'ld64.lld' "$root/build/build.ninja" | cut -c1-250 | sed -n '1p'
-node --input-type=module - "$root/build/build.ninja" "$trim" <<'NINJA_RULE'
+# Match Ninja generator invocation from its working directory before any compilation.
+(cd "$build_dir" && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ../scripts/build.ts --config-file=configure.json)
+echo "VERIFIED_RECONFIGURE_$trim"
+grep -F 'ld64.lld' "$build_dir/build.ninja" | cut -c1-250 | sed -n '1p'
+node --input-type=module - "$build_dir/build.ninja" "$trim" <<'NINJA_RULE'
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { basename } from "node:path";
@@ -133,8 +137,8 @@ console.log("Verified bun-profile rule and stripped output:", want);
 NINJA_RULE
 echo "CONFIGURED_AOT_ON_TRIMMABLE_$trim"
 "${build[@]}"
-printf '%s  %s\n' d2d89a215637c5a5261b7e4009d94cb03f4dd0b9fe5d04d6248a7665c87d934e "$root/build/linker.order" | shasum -a 256 -c -
-b="$root/build/bun"
+printf '%s  %s\n' d2d89a215637c5a5261b7e4009d94cb03f4dd0b9fe5d04d6248a7665c87d934e "$build_dir/linker.order" | shasum -a 256 -c -
+b="$build_dir/bun"
 test "$("$b" -e 'console.log(Bun.revision)')" = "$rev"
 printf 'const n: number = 40 + 2; console.log(n);\n' >"$root/aot-smoke.ts"
 "$b" build --compile --aot "$root/aot-smoke.ts" --outfile "$root/aot-smoke"
