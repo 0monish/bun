@@ -50,7 +50,7 @@ rm llvm.txz
 export BUN_TOOLCHAIN_LLVM="$root/llvm"
 export PATH="$root/bin:$root/node/bin:$root/llvm/bin:$PATH"
 export CARGO_BUILD_JOBS=1 CMAKE_BUILD_PARALLEL_LEVEL=1 HOMEBREW_NO_AUTO_UPDATE=1
-export BUN51437_NATIVE_LLD=1
+export BUN51437_NATIVE_LLD=1 SDKROOT="$sdk" MACOSX_DEPLOYMENT_TARGET=13.0
 "$root/llvm/bin/clang" --version | grep '23.1.1'
 "$root/llvm/bin/ld64.lld" --version | grep '23.1.1'
 for t in llvm-strip dsymutil llvm-cxxfilt; do test -x "$root/llvm/bin/$t"; done
@@ -102,12 +102,20 @@ build=(node scripts/build.ts --profile=ci-build --buildkite=off --os=darwin --ar
 unset GITHUB_SHA BUILDKITE_COMMIT GIT_SHA
 "${build[@]}" --configure-only
 grep -F 'ld64.lld' "$root/build/build.ninja" | cut -c1-250 | sed -n '1p'
-if [[ "$trim" == on ]]; then
-  grep -E '^build .*bun-profile.*: link_trimmable' "$root/build/build.ninja"
-else
-  grep -E '^build .*bun-profile.*: link ' "$root/build/build.ninja"
-  ! grep -E '^build .*bun-profile.*: link_trimmable' "$root/build/build.ninja"
-fi
+python3 - "$root/build/build.ninja" "$trim" <<'NINJA_RULE'
+import re,sys
+from pathlib import Path
+p,mode=sys.argv[1:]
+want="link_trimmable" if mode=="on" else "link"
+rows=[]
+for line in Path(p).read_text().splitlines():
+    m=re.match(r"^build\s+(.+?):\s+(\S+)",line)
+    if m and Path(m[1].split()[0]).name=="bun-profile":
+        rows.append((m[1],m[2]))
+if len(rows)!=1 or rows[0][1]!=want:
+    raise SystemExit(f"Expected bun-profile rule {want}, found {rows!r}")
+print(f"Verified bun-profile rule: {want}")
+NINJA_RULE
 echo "CONFIGURED_AOT_ON_TRIMMABLE_$trim"
 "${build[@]}"
 printf '%s  %s\n' d2d89a215637c5a5261b7e4009d94cb03f4dd0b9fe5d04d6248a7665c87d934e "$root/build/linker.order" | shasum -a 256 -c -
