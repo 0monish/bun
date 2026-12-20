@@ -102,19 +102,34 @@ build=(node scripts/build.ts --profile=ci-build --buildkite=off --os=darwin --ar
 unset GITHUB_SHA BUILDKITE_COMMIT GIT_SHA
 "${build[@]}" --configure-only
 grep -F 'ld64.lld' "$root/build/build.ninja" | cut -c1-250 | sed -n '1p'
-python3 - "$root/build/build.ninja" "$trim" <<'NINJA_RULE'
-import re,sys
-from pathlib import Path
-p,mode=sys.argv[1:]
-want="link_trimmable" if mode=="on" else "link"
-rows=[]
-for line in Path(p).read_text().splitlines():
-    m=re.match(r"^build\s+(.+?):\s+(\S+)",line)
-    if m and Path(m[1].split()[0]).name=="bun-profile":
-        rows.append((m[1],m[2]))
-if len(rows)!=1 or rows[0][1]!=want:
-    raise SystemExit(f"Expected bun-profile rule {want}, found {rows!r}")
-print(f"Verified bun-profile rule: {want}")
+node --input-type=module - "$root/build/build.ninja" "$trim" <<'NINJA_RULE'
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { basename } from "node:path";
+import { readManifest } from "./scripts/build/ninja.ts";
+
+const [file, mode] = process.argv.slice(2);
+const want = mode === "on" ? "link_trimmable" : "link";
+const profileRules = (text) => readManifest(text).edges
+  .filter(edge => edge.outputs.some(path => basename(path) === "bun-profile"))
+  .map(edge => edge.rule);
+assert.deepEqual(
+  profileRules("build bun-profile | bun-profile.trim/report $" + "\n" + "    bun-profile.trim/receipt: link_trimmable input\n"),
+  ["link_trimmable"],
+  "continuation-line preflight fixture",
+);
+const manifest = readFileSync(file, "utf8");
+try {
+  assert.deepEqual(profileRules(manifest), [want]);
+  const strip = readManifest(manifest).edges.find(edge => edge.outputs.includes("bun") && edge.rule === "strip");
+  assert.ok(strip?.inputs.includes("bun-profile"), "stripped artifact must come from verified link");
+} catch (error) {
+  console.error("Generated link/strip rules:", readManifest(manifest).edges
+    .filter(edge => ["link", "link_trimmable", "strip"].includes(edge.rule))
+    .map(({ rule, outputs, inputs }) => ({ rule, outputs, firstInput: inputs[0] })));
+  throw error;
+}
+console.log("Verified bun-profile rule and stripped output:", want);
 NINJA_RULE
 echo "CONFIGURED_AOT_ON_TRIMMABLE_$trim"
 "${build[@]}"
