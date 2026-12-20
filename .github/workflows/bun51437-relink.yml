@@ -1,4 +1,4 @@
-name: Bun 51437 AOT-on relink
+name: Bun 51437 release layout comparison
 "on":
   push:
     branches: [agent/bun51437-darwin-startup-20261221]
@@ -13,11 +13,11 @@ jobs:
   build:
     if: github.repository == '0monish/bun'
     runs-on: macos-26
-    timeout-minutes: 85
+    timeout-minutes: 110
     strategy:
       fail-fast: false
       matrix:
-        trim: ["off", "on"]
+        trim: ["on"]
     steps:
       - name: Configure and build one AOT-on variant
         env:
@@ -31,7 +31,7 @@ jobs:
       - name: Save the diagnostic executable and receipt
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: bun51437-aot-on-trimmable-${{ matrix.trim }}
+          name: bun51437-release-layout
           path: ${{ runner.temp }}/bun51437-out/
           if-no-files-found: error
           retention-days: 7
