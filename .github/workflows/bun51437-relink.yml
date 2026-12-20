@@ -1,0 +1,37 @@
+name: Bun 51437 AOT-on relink
+"on":
+  push:
+    branches: [agent/bun51437-darwin-startup-20261221]
+    paths:
+      - .github/workflows/bun51437-relink.yml
+      - bench/relink.sh
+permissions: {}
+concurrency:
+  group: bun51437-relink
+  cancel-in-progress: false
+jobs:
+  build:
+    if: github.repository == '0monish/bun'
+    runs-on: macos-26
+    timeout-minutes: 85
+    strategy:
+      fail-fast: false
+      matrix:
+        trim: ["off", "on"]
+    steps:
+      - name: Configure and build one AOT-on variant
+        env:
+          HARNESS_SHA: ${{ github.sha }}
+          TRIM: ${{ matrix.trim }}
+        run: |
+          set -euo pipefail
+          [[ "$HARNESS_SHA" =~ ^[0-9a-f]{40}$ ]]
+          curl -fLsS --retry 2 --max-time 45 "https://raw.githubusercontent.com/0monish/bun/$HARNESS_SHA/bench/relink.sh" -o "$RUNNER_TEMP/bun51437-relink.sh"
+          bash "$RUNNER_TEMP/bun51437-relink.sh" "$TRIM"
+      - name: Save the diagnostic executable and receipt
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: bun51437-aot-on-trimmable-${{ matrix.trim }}
+          path: ${{ runner.temp }}/bun51437-out/
+          if-no-files-found: error
+          retention-days: 7
