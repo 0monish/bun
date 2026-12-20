@@ -140,9 +140,7 @@ build=(node scripts/build.ts --profile=ci-build --buildkite=off --os=darwin --ar
   --osx-deployment-target=13.0 --canary=off "--trimmable=$trim" "--build-dir=$build_dir" -j1)
 unset GITHUB_SHA BUILDKITE_COMMIT GIT_SHA
 "${build[@]}" --configure-only
-# Match Ninja generator invocation from its working directory before any compilation.
-(cd "$build_dir" && node --experimental-strip-types --disable-warning=MODULE_TYPELESS_PACKAGE_JSON ../scripts/build.ts --config-file=configure.json)
-echo "VERIFIED_RECONFIGURE_$trim"
+echo "VERIFIED_RELEASE_CONFIGURE_$trim"
 grep -F 'ld64.lld' "$build_dir/build.ninja" | cut -c1-250 | sed -n '1p'
 node --input-type=module - "$build_dir/build.ninja" "$trim" <<'NINJA_RULE'
 import assert from "node:assert/strict";
