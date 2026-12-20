@@ -1,0 +1,42 @@
+name: Bun 51437 startup evidence
+"on":
+  push:
+    branches: [agent/bun51437-darwin-startup-20261221]
+  workflow_dispatch:
+permissions: {}
+concurrency:
+  group: bun51437-startup-evidence
+  cancel-in-progress: false
+jobs:
+  runner-preflight:
+    if: github.repository == '0monish/bun'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 5
+    steps:
+      - name: Record ARM64 build runner capacity
+        run: |
+          set -eu
+          test "$(uname -m)" = aarch64
+          uname -sm
+          nproc
+          grep -E '^(MemTotal|SwapTotal):' /proc/meminfo
+          df -h "$RUNNER_TEMP"
+          printf '%s\n' 'Capacity check only. No SDK installation or release build.'
+  macos-native:
+    if: github.repository == '0monish/bun'
+    runs-on: macos-26
+    timeout-minutes: 12
+    steps:
+      - name: Benchmark three exact Darwin release artifacts
+        env:
+          BENCH_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(uname -m)" = arm64
+          sw_vers
+          sysctl -n machdep.cpu.brand_string
+          [[ "$BENCH_SHA" =~ ^[0-9a-f]{40}$ ]]
+          work="$(mktemp -d "$RUNNER_TEMP/bun51437.XXXXXXXX")"
+          curl -fLsS --retry 2 --max-time 40 "https://raw.githubusercontent.com/0monish/bun/$BENCH_SHA/bench/compare.py" -o "$work/compare.py"
+          cd "$work"
+          python3 compare.py | tee "$GITHUB_STEP_SUMMARY"
